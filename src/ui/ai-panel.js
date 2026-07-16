@@ -65,10 +65,18 @@ export function showPrompt({ title, body, options }) {
     panelElement.appendChild(titleEl);
 
     // Rich rendering for known structured result shapes; fall back to text.
+    // `editableEl`, when set, is a <textarea> the user can edit before choosing an
+    // option — button clicks then resolve with { option, text } instead of a bare
+    // option label so the caller can read the (possibly edited) text.
+    let editableEl = null;
     if (body && typeof body === 'object' && body.__type === 'inbox-analysis-result') {
       panelElement.appendChild(renderInboxResult(body));
     } else if (body && typeof body === 'object' && body.__type === 'draft-reply-result') {
       panelElement.appendChild(renderDraftReply(body));
+    } else if (body && typeof body === 'object' && body.__type === 'draft-approval') {
+      const rendered = renderDraftApproval(body);
+      editableEl = rendered.textarea;
+      panelElement.appendChild(rendered.container);
     } else {
       panelElement.appendChild(renderTextBody(body));
     }
@@ -98,9 +106,11 @@ export function showPrompt({ title, body, options }) {
       });
       btn.addEventListener('click', () => {
         pendingResolve = null;
+        // Capture the edited text before tearing down the panel.
+        const editedText = editableEl ? editableEl.value : null;
         removePanel();
         backdrop.remove();
-        resolve(option);
+        resolve(editableEl ? { option, text: editedText } : option);
       });
       buttonsEl.appendChild(btn);
     }
@@ -109,6 +119,64 @@ export function showPrompt({ title, body, options }) {
     document.body.appendChild(backdrop);
     document.body.appendChild(panelElement);
   });
+}
+
+/**
+ * Editable message-approval body: shows the recipient and the AI draft in a
+ * textarea the user can edit, with a live character count. Returns the container
+ * plus the textarea so showPrompt can read the (possibly edited) value.
+ * body = { name, headline, text }
+ */
+function renderDraftApproval(body) {
+  const container = document.createElement('div');
+
+  // Recipient line
+  if (body.name) {
+    const to = document.createElement('div');
+    Object.assign(to.style, { fontSize: '14px', color: '#333', marginBottom: '2px' });
+    to.innerHTML = '';
+    const strong = document.createElement('strong');
+    strong.textContent = `To: ${body.name}`;
+    to.appendChild(strong);
+    container.appendChild(to);
+  }
+  if (body.headline) {
+    const hl = document.createElement('div');
+    Object.assign(hl.style, { fontSize: '12px', color: '#666', marginBottom: '12px' });
+    hl.textContent = body.headline;
+    container.appendChild(hl);
+  }
+
+  const label = document.createElement('div');
+  Object.assign(label.style, { fontSize: '12px', color: '#666', margin: '4px 0' });
+  label.textContent = 'Message (edit before sending):';
+  container.appendChild(label);
+
+  const textarea = document.createElement('textarea');
+  textarea.value = String(body.text || '');
+  Object.assign(textarea.style, {
+    width: '100%',
+    minHeight: '140px',
+    boxSizing: 'border-box',
+    fontSize: '14px',
+    lineHeight: '1.5',
+    fontFamily: 'inherit',
+    padding: '10px',
+    borderRadius: '8px',
+    border: '1px solid #c7c7c7',
+    resize: 'vertical',
+    color: '#111'
+  });
+  container.appendChild(textarea);
+
+  const count = document.createElement('div');
+  Object.assign(count.style, { fontSize: '12px', color: '#888', marginTop: '4px', textAlign: 'right' });
+  const updateCount = () => { count.textContent = `${textarea.value.length} characters`; };
+  updateCount();
+  textarea.addEventListener('input', updateCount);
+  container.appendChild(count);
+
+  return { container, textarea };
 }
 
 function renderTextBody(body) {

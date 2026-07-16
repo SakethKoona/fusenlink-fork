@@ -7,7 +7,11 @@ export function find(step, engine) {
   const opts = {};
   if (step.scope) opts.scope = step.scope;
   if (step.text) opts.text = engine._resolve(step.text);
-  engine.vars[step.var] = engine.resolver.findOne(step.selector, opts);
+  const el = engine.resolver.findOne(step.selector, opts);
+  if (!el) {
+    console.warn(`[FusenLink] find: no element matched selector "${step.selector}"`, opts);
+  }
+  engine.vars[step.var] = el;
 }
 
 export function findAll(step, engine) {
@@ -19,7 +23,14 @@ export function findAll(step, engine) {
 
 export function click(step, engine) {
   const el = engine._resolve(step.element);
-  if (el) DomOps.click(el);
+  if (el) {
+    console.log(`[FusenLink] click: <${el.tagName?.toLowerCase()}> class="${(el.className || '').toString().slice(0, 80)}" aria-label="${el.getAttribute?.('aria-label') || ''}"`);
+    if (!DomOps.click(el)) {
+      console.warn('[FusenLink] click: skipped (element detached)');
+    }
+  } else {
+    console.warn('[FusenLink] click: element is null — nothing clicked', step.element);
+  }
 }
 
 export async function wait(step, engine) {

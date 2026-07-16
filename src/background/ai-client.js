@@ -139,20 +139,45 @@ export async function getStatus() {
     // Try a lightweight models list call to check connectivity (5s timeout)
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
+    // Anthropic's native API authenticates with x-api-key + anthropic-version,
+    // not an OpenAI-style Bearer token. Using the wrong header here makes the
+    // reachability probe 401 even when the actual chat path works.
+    const isAnthropic = config.provider === 'anthropic';
+    const headers = config.apiKey
+      ? (isAnthropic
+          ? {
+              'x-api-key': config.apiKey,
+              'anthropic-version': '2023-06-01',
+              // Required for browser-origin (extension) requests — see fetchAnthropic.
+              'anthropic-dangerous-direct-browser-access': 'true'
+            }
+          : { 'Authorization': `Bearer ${config.apiKey}` })
+      : {};
     let response;
     try {
       response = await fetch(`${config.baseUrl}/models`, {
-        headers: config.apiKey ? { 'Authorization': `Bearer ${config.apiKey}` } : {},
+        headers,
         signal: controller.signal
       });
     } finally {
       clearTimeout(timeout);
     }
+    // Surface *why* an otherwise-completed probe failed (e.g. HTTP 401 invalid
+    // key, 404 wrong base URL) instead of a bare "unreachable".
+    let error;
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => '');
+      let detail = '';
+      try { detail = extractProviderErrorMessage(JSON.parse(bodyText)); }
+      catch { detail = bodyText.slice(0, 150); }
+      error = `HTTP ${response.status}${detail ? `: ${detail}` : ''}`;
+    }
     return {
       configured: true,
       provider: config.provider,
       model: config.model,
-      reachable: response.ok
+      reachable: response.ok,
+      ...(error ? { error } : {})
     };
   } catch (err) {
     return {
@@ -436,7 +461,10 @@ async function fetchAnthropic(config, messages, body) {
       headers: {
         'Content-Type': 'application/json',
         ...(config.apiKey ? { 'x-api-key': config.apiKey } : {}),
-        'anthropic-version': '2023-06-01'
+        'anthropic-version': '2023-06-01',
+        // Anthropic rejects browser-origin (CORS) requests unless this opt-in is
+        // present. An extension fetch counts as browser-origin, so it's required.
+        'anthropic-dangerous-direct-browser-access': 'true'
       },
       body: JSON.stringify(anthropicBody),
       signal: controller.signal

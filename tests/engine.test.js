@@ -621,6 +621,40 @@ describe('PlaybookEngine', () => {
       expect(promptCalls).toBe(2);
     });
 
+    test('skipReview bypasses the review gate for pre-approved writes', async () => {
+      document.body.innerHTML = '<button class="a">A</button><button class="b">B</button>';
+      const registry = {
+        a: { strategies: [{ type: 'css', value: '.a' }] },
+        b: { strategies: [{ type: 'css', value: '.b' }] }
+      };
+      const playbook = {
+        id: 'skip-review',
+        version: 1,
+        name: 'Skip Review',
+        urlPattern: 'test',
+        trustLevel: 'review',
+        steps: [
+          { action: 'find', selector: 'a', var: 'elA' },
+          { action: 'click', element: '$elA', skipReview: true },  // no prompt
+          { action: 'find', selector: 'b', var: 'elB' },
+          { action: 'click', element: '$elB' }                      // prompts
+        ],
+        settings: { delayMs: 1, reviewBatchSize: 1 }
+      };
+
+      let promptCalls = 0;
+      promptSpy = jest.spyOn(aiPanel, 'showPrompt').mockImplementation(({ options }) => {
+        promptCalls++;
+        return Promise.resolve(options.find(o => o.startsWith('Approve next')) || options[0]);
+      });
+
+      const engine = new PlaybookEngine(playbook, registry);
+      await engine.run();
+
+      // Only the un-marked second click prompts.
+      expect(promptCalls).toBe(1);
+    });
+
     test('"Approve all" suppresses prompts for the rest of the run', async () => {
       document.body.innerHTML = '';
       const html = Array.from({ length: 25 }, (_, i) => `<button class="b${i}">B${i}</button>`).join('');

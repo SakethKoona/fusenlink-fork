@@ -50,6 +50,7 @@ export const DEFAULT_DAILY_LIMITS = {
   'mark-as-other': 50,
   'ai-profile-review': 10,
   'send-message': 25,
+  'bulk-message': 20,
   'search-extract': 10,
   'smart-outreach': 3,
   'warm-outreach': 3,
@@ -74,6 +75,7 @@ export const PLAYBOOK_URLS = {
   'star-thread': null, // works on any open thread
   'mark-as-other': null, // works on any open thread
   'send-message': null, // works on any /in/ page
+  'bulk-message': 'https://www.linkedin.com/search/results/people/',
   'search-extract': 'https://www.linkedin.com/search/results/people/',
   'smart-outreach': null, // meta-playbook, creates a sequence
   'warm-outreach': null,

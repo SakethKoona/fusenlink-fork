@@ -187,7 +187,14 @@ export async function prompt(step, engine) {
   const body = engine._resolve(step.body) || step.body || '';
   const options = step.options || ['OK', 'Cancel'];
   const result = await showPrompt({ title, body, options });
-  if (step.var) engine.vars[step.var] = result;
+  // Editable prompts (draft-approval) resolve to { option, text }; plain prompts
+  // resolve to the option label. Support both, and stash edited text in textVar.
+  if (result && typeof result === 'object' && 'option' in result) {
+    if (step.var) engine.vars[step.var] = result.option;
+    if (step.textVar) engine.vars[step.textVar] = result.text;
+  } else if (step.var) {
+    engine.vars[step.var] = result;
+  }
 }
 
 /**
@@ -200,11 +207,15 @@ export async function prompt(step, engine) {
  * @returns {boolean}
  */
 function insertTextIntoContentEditable(el, text) {
+  // The element may live in an iframe document; selection and execCommand must
+  // run against ITS document/window or they silently operate on the top frame.
+  const doc = el.ownerDocument || document;
+  const win = doc.defaultView || window;
   el.focus();
   // Ensure a selection/caret exists at the end of the element
-  const sel = window.getSelection();
+  const sel = win.getSelection();
   if (!sel.rangeCount) {
-    const range = document.createRange();
+    const range = doc.createRange();
     range.selectNodeContents(el);
     range.collapse(false);
     sel.removeAllRanges();
@@ -213,7 +224,7 @@ function insertTextIntoContentEditable(el, text) {
   // Try execCommand first — still works on most Chromium versions and correctly
   // triggers React's synthetic event system.
   try {
-    if (document.execCommand && document.execCommand('insertText', false, text)) {
+    if (doc.execCommand && doc.execCommand('insertText', false, text)) {
       return true;
     }
   } catch { /* fall through to InputEvent approach */ }
@@ -229,7 +240,7 @@ function insertTextIntoContentEditable(el, text) {
     cancelable: true
   }));
   // Direct DOM mutation at the current caret position
-  const textNode = document.createTextNode(text);
+  const textNode = doc.createTextNode(text);
   if (sel.rangeCount > 0) {
     const range = sel.getRangeAt(0);
     range.deleteContents();
@@ -250,6 +261,57 @@ function insertTextIntoContentEditable(el, text) {
   return true;
 }
 
+function readText(el) {
+  return (el.innerText || el.textContent || '').trim();
+}
+
+/**
+ * Wait until an editor's content stops changing on its own. LinkedIn restores a
+ * saved server-side draft asynchronously AFTER the compose box appears in the
+ * DOM, so typing as soon as the element exists races the restore — the draft
+ * lands last and overwrites what we typed.
+ */
+async function waitForContentToSettle(el, { timeoutMs = 3000, intervalMs = 150 } = {}) {
+  let previous = readText(el);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await DomOps.delay(intervalMs);
+    const current = readText(el);
+    if (current === previous) return;
+    previous = current;
+  }
+}
+
+/**
+ * Empty a contenteditable THROUGH the editor's own command path. Select-all +
+ * execCommand('delete') fires the events LinkedIn's editor listens to, so its
+ * internal draft model actually empties; setting textContent = '' only mutates
+ * the DOM and leaves the old draft in the model, where it reappears on send.
+ */
+async function clearContentEditable(el) {
+  // Selection/execCommand must target the element's own document (iframe-safe).
+  const doc = el.ownerDocument || document;
+  const win = doc.defaultView || window;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const sel = win.getSelection();
+      const range = doc.createRange();
+      range.selectNodeContents(el);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      if (!doc.execCommand('delete', false, null)) {
+        el.textContent = '';
+      }
+    } catch {
+      el.textContent = '';
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    await DomOps.delay(120);
+    if (readText(el) === '') return true;
+  }
+  return readText(el) === '';
+}
+
 export async function typeText(step, engine) {
   const text = engine._resolve(step.text) || '';
   const opts = {};
@@ -258,19 +320,53 @@ export async function typeText(step, engine) {
     ? engine.resolver.findOne(step.selector, opts)
     : engine._resolve(step.element);
 
-  if (!el) return;
+  if (!el) {
+    const iframeInputs = [];
+    for (const f of document.querySelectorAll('iframe')) {
+      try {
+        const d = f.contentDocument;
+        if (d) iframeInputs.push(...d.querySelectorAll('.msg-form__contenteditable'));
+      } catch { /* cross-origin */ }
+    }
+    console.warn(`[FusenLink] typeText: NO ELEMENT matched selector "${step.selector}" — nothing will be typed.`,
+      'top-document matches:', document.querySelectorAll('.msg-form__contenteditable').length,
+      'iframe matches:', iframeInputs.length,
+      'iframes on page:', document.querySelectorAll('iframe').length);
+    return;
+  }
+
+  console.log(`[FusenLink] typeText: target <${el.tagName?.toLowerCase()}> class="${(el.className || '').toString().slice(0, 80)}"`,
+    'currentText:', JSON.stringify(readText(el).slice(0, 80)),
+    'willType:', JSON.stringify(text.slice(0, 80)));
 
   el.focus();
   await DomOps.delay(100);
 
   if (el.contentEditable === 'true') {
-    el.textContent = '';
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    // Type character-by-character with human-like delays to avoid bot detection.
-    // insertTextIntoContentEditable fires proper InputEvents that React picks up.
-    for (const char of text) {
-      insertTextIntoContentEditable(el, char);
-      await DomOps.delay(20 + Math.random() * 30);
+    await waitForContentToSettle(el);
+    console.log('[FusenLink] typeText: after settle, currentText:', JSON.stringify(readText(el).slice(0, 80)));
+
+    // Two passes: if the editor re-restored its draft while we were typing, the
+    // verify below catches it and we start over on a now-settled box.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cleared = await clearContentEditable(el);
+      console.log(`[FusenLink] typeText: clear attempt ${attempt + 1} success=${cleared}, text now:`, JSON.stringify(readText(el).slice(0, 80)));
+      if (!cleared) {
+        console.warn('[FusenLink] typeText: could not clear the editor; existing draft may persist');
+      }
+      el.focus();
+      // Type character-by-character with human-like delays to avoid bot detection.
+      // insertTextIntoContentEditable fires proper InputEvents that React picks up.
+      for (const char of text) {
+        insertTextIntoContentEditable(el, char);
+        await DomOps.delay(20 + Math.random() * 30);
+      }
+      await DomOps.delay(200);
+      const after = readText(el);
+      console.log('[FusenLink] typeText: after typing, editor contains:', JSON.stringify(after.slice(0, 120)));
+      if (after === text.trim()) return;
+      console.warn('[FusenLink] typeText: editor content did not match after typing; retrying');
+      await waitForContentToSettle(el, { timeoutMs: 1500 });
     }
   } else {
     const nativeSetter = Object.getOwnPropertyDescriptor(

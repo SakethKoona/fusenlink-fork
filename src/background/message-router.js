@@ -133,7 +133,9 @@ export async function handleMessage(message, sender, sendResponse) {
         }
         chrome.tabs.sendMessage(tab.id, {
           type: MSG.RUN_PLAYBOOK,
-          playbookId: message.playbookId
+          playbookId: message.playbookId,
+          // Optional per-run natural-language instruction (e.g. bulk-message).
+          input: message.input
         }, (result) => {
           if (chrome.runtime.lastError) {
             sendResponse({ error: chrome.runtime.lastError.message });

@@ -13,7 +13,11 @@
     "notifications"
   ],
   "host_permissions": [
-    "*://*.linkedin.com/*"
+    "*://*.linkedin.com/*",
+    "https://api.anthropic.com/*",
+    "https://api.openai.com/*",
+    "https://openrouter.ai/*",
+    "https://integrate.api.nvidia.com/*"
   ],
   "optional_host_permissions": [
     "http://*/*",

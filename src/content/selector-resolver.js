@@ -45,6 +45,8 @@ export class SelectorResolver {
   invalidateCache() {
     this._shadowRootCache = null;
     this._shadowRootCacheTime = 0;
+    this._documentRootCache = null;
+    this._documentRootCacheTime = 0;
   }
 
   /**
@@ -188,9 +190,60 @@ export class SelectorResolver {
       case 'dropdown':
         return this._getDropdownRoots();
       default:
-        // 'document' — search main document + known shadow hosts
-        return [document, ...this._getKnownShadowRoots()];
+        // 'document' — search main document + discovered shadow roots + same-origin iframes
+        return this._getDocumentRoots();
     }
+  }
+
+  /**
+   * All searchable roots for document scope: the main document, every open
+   * shadow root, and every same-origin iframe document (recursively, shallow).
+   * LinkedIn renders its message-compose overlay outside the top document
+   * (the box is invisible to document.querySelectorAll but present in
+   * DevTools), so searching only `document` misses it entirely. Cached on the
+   * same 500ms/mutation window as the legacy shadow-host cache.
+   * @returns {(Document|ShadowRoot)[]}
+   */
+  _getDocumentRoots() {
+    const now = Date.now();
+    if (this._documentRootCache && (now - this._documentRootCacheTime) < 500) {
+      return this._documentRootCache;
+    }
+
+    const roots = [document, ...this._getKnownShadowRoots()];
+    const seen = new Set(roots);
+
+    const collect = (doc, depth) => {
+      // Open shadow roots anywhere in this document. A single property check
+      // per element is cheap (~1ms for LinkedIn-sized DOMs) behind the cache;
+      // the historical perf bug was re-running '*' queries per strategy uncached.
+      try {
+        for (const el of doc.querySelectorAll('*')) {
+          if (el.shadowRoot && !seen.has(el.shadowRoot)) {
+            seen.add(el.shadowRoot);
+            roots.push(el.shadowRoot);
+          }
+        }
+      } catch { /* detached or restricted document */ }
+
+      if (depth <= 0) return;
+      try {
+        for (const frame of doc.querySelectorAll('iframe')) {
+          let idoc = null;
+          try { idoc = frame.contentDocument; } catch { /* cross-origin */ }
+          if (idoc && idoc.body && !seen.has(idoc)) {
+            seen.add(idoc);
+            roots.push(idoc);
+            collect(idoc, depth - 1);
+          }
+        }
+      } catch { /* ignore */ }
+    };
+    collect(document, 2);
+
+    this._documentRootCache = roots;
+    this._documentRootCacheTime = now;
+    return roots;
   }
 
   /**

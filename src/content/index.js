@@ -69,7 +69,9 @@ async function initialize() {
   // Listen for messages from background (e.g., scheduled runs)
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === MSG.RUN_PLAYBOOK && message.playbookId) {
-      runPlaybook(message.playbookId).then((result) => {
+      // message.input carries an optional natural-language instruction (e.g. the
+      // bulk-message playbook's "what should the message say?" textarea).
+      runPlaybook(message.playbookId, message.input).then((result) => {
         sendResponse({ type: MSG.PLAYBOOK_STATUS, status: 'complete', data: result });
       });
       return true; // async response
@@ -186,7 +188,7 @@ async function injectForCurrentPage() {
  * @param {string} playbookId
  * @returns {Promise<Object>} Run results
  */
-async function runPlaybook(playbookId) {
+async function runPlaybook(playbookId, instruction) {
   // Prevent multiple concurrent runs and rapid double-clicks
   const now = Date.now();
   if (currentEngine || (now - lastRunRequestedAt) < RUN_DEDUP_MS) {
@@ -210,7 +212,10 @@ async function runPlaybook(playbookId) {
   const mergedSettings = {
     ...playbook.settings,
     maxItems: settings.maxInvites ?? playbook.settings?.maxItems ?? 50,
-    delayMs: settings.delayMs ?? playbook.settings?.delayMs ?? 1500
+    delayMs: settings.delayMs ?? playbook.settings?.delayMs ?? 1500,
+    // Optional per-run natural-language instruction (bulk-message reads this as
+    // $settings.outreachInstruction). Falls back to any playbook-level default.
+    outreachInstruction: instruction || playbook.settings?.outreachInstruction || ''
   };
 
   // Create and run the engine

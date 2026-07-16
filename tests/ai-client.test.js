@@ -1,7 +1,7 @@
 /**
  * Tests for ai-client chat() error path returning estimated usage.
  */
-import { chat, saveConfig } from '../src/background/ai-client.js';
+import { chat, saveConfig, getStatus } from '../src/background/ai-client.js';
 
 const OLLAMA_CONFIG = {
   provider: 'ollama',
@@ -532,5 +532,39 @@ describe('Bug 18 — malformed provider response body', () => {
     const result = await chat({ userMessage: 'hello' });
     expect(result.content).toBe('');
     expect(result.error).toMatch(/Anthropic returned malformed response \(no content array\)/);
+  });
+});
+
+describe('getStatus reachability probe auth header', () => {
+  test('uses Bearer for OpenAI-compatible providers', async () => {
+    await saveConfig({ ...OLLAMA_CONFIG });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true });
+
+    await getStatus();
+
+    const [, opts] = global.fetch.mock.calls[0];
+    expect(opts.headers).toEqual({});
+  });
+
+  test('uses x-api-key + anthropic-version for the Anthropic provider', async () => {
+    await saveConfig({
+      provider: 'anthropic',
+      baseUrl: 'https://api.anthropic.com/v1',
+      apiKey: 'sk-ant-test',
+      model: 'claude-3-haiku-20240307',
+      maxTokens: 512
+    });
+    global.fetch = jest.fn().mockResolvedValue({ ok: true });
+
+    const status = await getStatus();
+
+    const [url, opts] = global.fetch.mock.calls[0];
+    expect(url).toBe('https://api.anthropic.com/v1/models');
+    expect(opts.headers).toEqual({
+      'x-api-key': 'sk-ant-test',
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    });
+    expect(status.reachable).toBe(true);
   });
 });

@@ -558,8 +558,13 @@ export class PlaybookEngine {
     // Trust level gate — only prompt for valid write actions.
     // REVIEW trust level uses a session-approval model (Bug 6): a single
     // prompt grants approval for the next N writes, "all", or stops.
+    // `skipReview: true` opts a write action out of the review gate because a
+    // preceding explicit approval step (e.g. an editable draft-approval prompt)
+    // already got the user's sign-off for it. Keeps trustLevel:'review' as the
+    // playbook's posture (any UN-marked write still prompts) without double-
+    // gating the actions the user just approved.
     const trustLevel = this.playbook.trustLevel || TRUST_LEVEL.AUTO;
-    if (trustLevel === TRUST_LEVEL.REVIEW && WRITE_ACTIONS.includes(step.action)) {
+    if (trustLevel === TRUST_LEVEL.REVIEW && WRITE_ACTIONS.includes(step.action) && !step.skipReview) {
       if (this._reviewApproveAll) {
         // Already approved for the rest of the session — proceed.
       } else if (this._reviewApprovedRemaining > 0) {

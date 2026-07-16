@@ -1057,3 +1057,36 @@ export const DEFAULT_SELECTOR_REGISTRIES = {
     }
   }
 };
+
+// Composite registry for the `bulk-message` playbook. That playbook both scrapes
+// the search-results page AND, per lead, opens the profile compose overlay — but a
+// playbook can only reference one registry, and the resolver does not fall back
+// across registries. Compose the needed keys by reference (single source of truth:
+// when LinkedIn drift breaks one of these, fix it in its home registry above).
+DEFAULT_SELECTOR_REGISTRIES['linkedin.bulk-outreach'] = {
+  version: 1,
+  // Search-results scraping
+  searchResultCard: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].searchResultCard,
+  cardName: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].cardName,
+  cardHeadline: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].cardHeadline,
+  cardLink: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].cardLink,
+  cardLocation: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].cardLocation,
+  cardSnippet: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].cardSnippet,
+  nextPageButton: DEFAULT_SELECTOR_REGISTRIES['linkedin.search-extract'].nextPageButton,
+  // Per-profile messaging
+  profileName: DEFAULT_SELECTOR_REGISTRIES['linkedin.profile'].profileName,
+  profileHeadline: DEFAULT_SELECTOR_REGISTRIES['linkedin.profile'].profileHeadline,
+  messageButton: DEFAULT_SELECTOR_REGISTRIES['linkedin.profile'].messageButton,
+  // messageInput in linkedin.messaging carries NO filters, so findOne returns the
+  // FIRST .msg-form__contenteditable in DOM order — which is often a hidden or
+  // minimized chat bubble from an earlier conversation, still holding that
+  // conversation's saved draft. We'd type into the invisible box while the visible
+  // compose kept its old draft, and sendMessageButton (which DOES filter on
+  // 'visible') would resolve to a different conversation entirely. Require visible
+  // here so the input and the send button always target the same open box.
+  messageInput: {
+    ...DEFAULT_SELECTOR_REGISTRIES['linkedin.messaging'].messageInput,
+    filters: ['visible']
+  },
+  sendMessageButton: DEFAULT_SELECTOR_REGISTRIES['linkedin.messaging'].sendMessageButton
+};

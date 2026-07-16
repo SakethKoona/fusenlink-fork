@@ -22,11 +22,14 @@ export function delay(ms) {
 
 /**
  * Click an element. Skips detached/stale elements.
+ * isConnected (not document.contains) so elements inside same-origin iframes
+ * and shadow roots — e.g. LinkedIn's message-compose overlay — are clickable;
+ * the top document never `contains` them.
  * @param {HTMLElement} element
  * @returns {boolean} True if click was executed
  */
 export function click(element) {
-  if (element && typeof element.click === 'function' && document.contains(element)) {
+  if (element && typeof element.click === 'function' && element.isConnected) {
     element.click();
     return true;
   }

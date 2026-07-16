@@ -107,7 +107,7 @@ const providerDefaults = {
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-4' },
   'nvidia-nim': { baseUrl: 'https://integrate.api.nvidia.com/v1', model: 'meta/llama-3.1-8b-instruct' },
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o' },
-  anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-20250514' }
+  anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5' }
 };
 
 // Auto-fill defaults when provider changes (guarded for missing elements)
@@ -179,17 +179,17 @@ function requestOriginPermission(baseUrl, next) {
     next();
     return;
   }
-  // Cloud providers and localhost don't need an optional grant: the well-known
-  // SaaS endpoints aren't user-specific origins worth prompting for, and
-  // localhost is reachable without host permission. Only self-hosted/tailnet
-  // gateways on arbitrary hosts need the prompt.
+  // Only loopback is reachable without a host-permission grant. Every other
+  // origin — including cloud SaaS endpoints (api.anthropic.com, api.openai.com,
+  // openrouter.ai, …) — needs the grant, because the manifest ships host access
+  // for linkedin.com only. Previously these cloud hosts were skipped on the
+  // mistaken assumption they were pre-authorized, which made their AI calls fail
+  // with an opaque "Failed to fetch" (MV3 blocks the cross-origin fetch).
   const skipGrant =
     host === 'localhost' ||
     host === '127.0.0.1' ||
-    /(^|\.)openai\.com$/.test(host) ||
-    /(^|\.)anthropic\.com$/.test(host) ||
-    /(^|\.)openrouter\.ai$/.test(host) ||
-    /(^|\.)nvidia\.com$/.test(host);
+    host === '[::1]' ||
+    host === '::1';
   if (skipGrant || !chrome.permissions || !chrome.permissions.request) {
     next();
     return;
@@ -314,29 +314,32 @@ if (testBtn) {
     testResult.style.color = '#666';
     testResult.textContent = 'Testing connection...';
 
-    // Save current config first, then test
-    chrome.runtime.sendMessage({
-      action: 'aiConfigure',
-      config: {
-        provider: aiProvider?.value,
-        baseUrl: aiBaseUrl?.value,
-        apiKey: aiApiKey?.value,
-        model: aiModel?.value
-      }
-    }, () => {
-      chrome.runtime.sendMessage({ action: 'aiStatus' }, (status) => {
-        if (chrome.runtime.lastError) {
-          testResult.style.color = '#d93025';
-          testResult.textContent = 'Error: ' + chrome.runtime.lastError.message;
-          return;
-        }
-        if (status?.reachable) {
-          testResult.style.color = '#137333';
-          testResult.textContent = `Connected! Provider: ${status.provider}, Model: ${status.model}`;
-        } else {
-          testResult.style.color = '#d93025';
-          testResult.textContent = `Connection failed: ${status?.error || 'unreachable'}. Check the base URL and API key.`;
-        }
+    const config = {
+      provider: aiProvider?.value,
+      baseUrl: aiBaseUrl?.value,
+      apiKey: aiApiKey?.value,
+      model: aiModel?.value
+    };
+    // Request host permission for the entered origin first — otherwise the very
+    // first test of a cloud/self-hosted provider fails with "Failed to fetch"
+    // because MV3 blocks the cross-origin fetch until the origin is granted.
+    requestOriginPermission(config.baseUrl, () => {
+      // Save current config, then test
+      chrome.runtime.sendMessage({ action: 'aiConfigure', config }, () => {
+        chrome.runtime.sendMessage({ action: 'aiStatus' }, (status) => {
+          if (chrome.runtime.lastError) {
+            testResult.style.color = '#d93025';
+            testResult.textContent = 'Error: ' + chrome.runtime.lastError.message;
+            return;
+          }
+          if (status?.reachable) {
+            testResult.style.color = '#137333';
+            testResult.textContent = `Connected! Provider: ${status.provider}, Model: ${status.model}`;
+          } else {
+            testResult.style.color = '#d93025';
+            testResult.textContent = `Connection failed: ${status?.error || 'unreachable'}. Check the base URL and API key.`;
+          }
+        });
       });
     });
   });

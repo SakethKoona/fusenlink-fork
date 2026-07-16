@@ -281,6 +281,19 @@ function loadPlaybooks() {
         info.appendChild(nameDiv);
         info.appendChild(descDiv);
 
+        // bulk-message: free-text instruction describing the message to send.
+        if (id === 'bulk-message') {
+          const instr = document.createElement('textarea');
+          instr.id = 'bulk-instruction';
+          instr.className = 'bulk-instruction';
+          instr.rows = 2;
+          instr.placeholder = 'What should the message say? e.g. "Congratulate them on their new role and ask for a quick intro call."';
+          instr.style.cssText = 'width:100%;margin-top:6px;box-sizing:border-box;font:inherit;resize:vertical;';
+          // Don't let clicks on the textarea bubble to the list-item handler.
+          instr.addEventListener('click', (e) => e.stopPropagation());
+          info.appendChild(instr);
+        }
+
         const right = document.createElement('div');
         right.className = 'pright';
 
@@ -326,6 +339,17 @@ async function runPlaybook(id, pb, btn) {
   btn.disabled = true;
   btn.textContent = '...';
   clearStatus();
+
+  // bulk-message carries a required free-text instruction from its textarea.
+  let instruction;
+  if (id === 'bulk-message') {
+    instruction = document.getElementById('bulk-instruction')?.value?.trim();
+    if (!instruction) {
+      setStatus('Describe the message you want to send first.', true);
+      resetBtn(btn);
+      return;
+    }
+  }
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
@@ -373,7 +397,7 @@ async function runPlaybook(id, pb, btn) {
   runningBanner.classList.add('active');
   runningText.textContent = `Running ${pb.name}...`;
 
-  chrome.runtime.sendMessage({ action: 'runPlaybook', playbookId: id }, (result) => {
+  chrome.runtime.sendMessage({ action: 'runPlaybook', playbookId: id, input: instruction }, (result) => {
     runningBanner.classList.remove('active');
     if (chrome.runtime.lastError) {
       setStatus(chrome.runtime.lastError.message, true);

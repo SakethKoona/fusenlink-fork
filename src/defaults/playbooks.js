@@ -402,6 +402,132 @@ export const DEFAULT_PLAYBOOKS = {
     ]
   },
 
+  'bulk-message': {
+    id: 'bulk-message',
+    version: 1,
+    name: 'Bulk AI Outreach',
+    description: 'Message everyone on this search page with an AI-written note you describe',
+    urlPattern: 'linkedin\\.com/search/results/',
+    selectors: 'linkedin.bulk-outreach',
+    buttonLabel: 'Bulk AI Message',
+    // 'review' trust keeps a human in the loop. The single editable approval
+    // prompt below is that human gate; the write actions it approves are marked
+    // `skipReview` so the engine doesn't ALSO show its generic per-action
+    // "Execute click?" popups on top (which would be 3 redundant dialogs/lead).
+    // Any write NOT explicitly pre-approved would still prompt — the safety net
+    // stays intact. maxItems caps how many messages are sent; skipped leads don't
+    // count against it (see forEach breakIf below).
+    trustLevel: 'review',
+    settings: { requiresAI: true, maxItems: 10, delayMs: 4000 },
+    steps: [
+      { action: 'setVar', var: 'processedCount', value: 0 },
+      { action: 'setVar', var: 'leads', value: [] },
+      // Phase 1: scrape the current search-results page for leads.
+      { action: 'log', message: 'Reading leads from this page...' },
+      { action: 'scroll', direction: 'bottom' },
+      { action: 'wait', ms: 1200 },
+      {
+        action: 'extractAll',
+        var: 'leads',
+        containerSelector: 'searchResultCard',
+        fields: {
+          name: { childSelector: 'cardName', attribute: 'textContent' },
+          headline: { childSelector: 'cardHeadline', attribute: 'textContent' },
+          profileUrl: { childSelector: 'cardLink', attribute: 'href' }
+        }
+      },
+      // Phase 2: for each lead, open their profile and send an AI-drafted message.
+      {
+        action: 'forEach',
+        items: '$leads',
+        itemVar: 'lead',
+        breakIf: '$stopRequested || $processedCount >= $settings.maxItems',
+        steps: [
+          // Guard: skip leads with no profile URL. There is no per-iteration
+          // `continue`, so the whole body is gated on a valid profileUrl.
+          {
+            action: 'conditional',
+            condition: '$lead.profileUrl',
+            onTrue: [
+              // SPA navigation — softNavigate keeps the content-script engine alive
+              // (a hard nav would reload the page and kill the run).
+              { action: 'navigate', url: '$lead.profileUrl', softNavigate: true, waitFor: 'messageButton' },
+              { action: 'wait', ms: 1500 },
+              {
+                action: 'extract',
+                var: 'profile',
+                selectors: {
+                  name: { selector: 'profileName', attribute: 'textContent' },
+                  headline: { selector: 'profileHeadline', attribute: 'textContent' }
+                }
+              },
+              {
+                action: 'aiCall',
+                var: 'draft',
+                jsonMode: true,
+                systemPrompt: 'You write short, natural LinkedIn outreach messages (under 300 characters). The user message is JSON with an `instruction` (what the user wants to say) and the recipient `profile`. Write one message that follows the instruction, personalized to the recipient. No greeting boilerplate beyond a name if natural. Return JSON: {"message":"..."}',
+                input: {
+                  instruction: '$settings.outreachInstruction',
+                  profile: '$profile'
+                }
+              },
+              // One editable approval per lead: shows recipient + the full draft in
+              // a textarea. `approval` = the clicked button; `finalMessage` = the
+              // (possibly edited) text that actually gets sent.
+              {
+                action: 'prompt',
+                var: 'approval',
+                textVar: 'finalMessage',
+                title: 'Review message',
+                body: {
+                  __type: 'draft-approval',
+                  name: '$profile.name',
+                  headline: '$profile.headline',
+                  text: '$draft.message'
+                },
+                options: ['Send', 'Skip', 'Stop']
+              },
+              {
+                action: 'conditional',
+                condition: "$approval === 'Send'",
+                onTrue: [
+                  // These writes are pre-approved by the editable prompt above, so
+                  // skipReview avoids a second (generic) confirmation per action.
+                  { action: 'find', selector: 'messageButton', var: 'msgBtn' },
+                  { action: 'click', element: '$msgBtn', skipReview: true },
+                  // The profile "Message" button opens LinkedIn's chat OVERLAY
+                  // (msg-overlay-conversation-bubble), which is NOT an artdeco-modal
+                  // — so we resolve the input/send button at document scope, not
+                  // scope:'modal'. Wait for the compose box to actually appear first.
+                  { action: 'waitForElement', selector: 'messageInput', maxAttempts: 20, intervalMs: 300 },
+                  { action: 'wait', ms: 500 },
+                  { action: 'typeText', selector: 'messageInput', text: '$finalMessage', skipReview: true },
+                  { action: 'wait', ms: 700 },
+                  { action: 'find', selector: 'sendMessageButton', var: 'sendBtn' },
+                  { action: 'click', element: '$sendBtn', skipReview: true },
+                  { action: 'incrementVar', var: 'processedCount' },
+                  { action: 'updateProgress', processed: '$processedCount', total: '$settings.maxItems' },
+                  {
+                    action: 'storeData',
+                    collection: 'outreach',
+                    data: [{ name: '$profile.name', headline: '$profile.headline', profileUrl: '$lead.profileUrl', text: '$finalMessage', action: 'bulk_message_sent' }]
+                  }
+                ]
+              },
+              {
+                action: 'conditional',
+                condition: "$approval === 'Stop'",
+                onTrue: [{ action: 'break' }]
+              },
+              { action: 'wait', ms: '$settings.delayMs' }
+            ]
+          }
+        ]
+      },
+      { action: 'log', message: 'Bulk outreach complete.' }
+    ]
+  },
+
   'search-extract': {
     id: 'search-extract',
     version: 2,

@@ -63,6 +63,13 @@ describe('options.js (smoke)', () => {
 
     chrome.storage.local.get = jest.fn((keys, cb) => cb({}));
     chrome.storage.local.set = jest.fn((items, cb) => { if (cb) cb(); });
+
+    // Cloud/self-hosted AI origins now request host permission before the config
+    // is saved/tested (fixes the Anthropic "Failed to fetch"). Mock the grant so
+    // the flow proceeds: report not-yet-granted, then approve on request.
+    chrome.permissions = chrome.permissions || {};
+    chrome.permissions.contains = jest.fn((opts, cb) => cb(false));
+    chrome.permissions.request = jest.fn((opts, cb) => cb(true));
   });
 
   test('settings form submit calls setSettings via chrome.runtime.sendMessage', () => {
@@ -125,6 +132,50 @@ describe('options.js (smoke)', () => {
       apiKey: 'sk-test',
       model: 'gpt-4o'
     });
+  });
+
+  test('AI form submit requests host permission for a cloud provider origin', () => {
+    jest.isolateModules(() => {
+      require('../src/ui/options.js');
+    });
+
+    document.getElementById('aiProvider').value = 'openai';
+    document.getElementById('aiBaseUrl').value = 'https://api.anthropic.com/v1';
+    document.getElementById('aiApiKey').value = 'sk-ant-test';
+    document.getElementById('aiModel').value = 'claude-sonnet-4-20250514';
+
+    const aiForm = document.getElementById('aiForm');
+    aiForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    expect(chrome.permissions.request).toHaveBeenCalledWith(
+      { origins: ['https://api.anthropic.com/*'] },
+      expect.any(Function)
+    );
+    // and the config still saves after the grant resolves
+    const aiConfigureCall = chrome.runtime.sendMessage.mock.calls.find(
+      (c) => c[0]?.action === 'aiConfigure'
+    );
+    expect(aiConfigureCall).toBeDefined();
+  });
+
+  test('localhost AI provider does not prompt for host permission', () => {
+    jest.isolateModules(() => {
+      require('../src/ui/options.js');
+    });
+
+    document.getElementById('aiProvider').value = 'ollama';
+    document.getElementById('aiBaseUrl').value = 'http://localhost:11434/v1';
+    document.getElementById('aiApiKey').value = '';
+    document.getElementById('aiModel').value = 'llama3.1:8b';
+
+    const aiForm = document.getElementById('aiForm');
+    aiForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    expect(chrome.permissions.request).not.toHaveBeenCalled();
+    const aiConfigureCall = chrome.runtime.sendMessage.mock.calls.find(
+      (c) => c[0]?.action === 'aiConfigure'
+    );
+    expect(aiConfigureCall).toBeDefined();
   });
 
   test('changing AI provider auto-fills baseUrl and model defaults', () => {
