@@ -135,7 +135,9 @@ export async function handleMessage(message, sender, sendResponse) {
           type: MSG.RUN_PLAYBOOK,
           playbookId: message.playbookId,
           // Optional per-run natural-language instruction (e.g. bulk-message).
-          input: message.input
+          input: message.input,
+          // Optional per-run review opt-out (bulk-message auto mode).
+          autoSend: message.autoSend
         }, (result) => {
           if (chrome.runtime.lastError) {
             sendResponse({ error: chrome.runtime.lastError.message });

@@ -25,7 +25,7 @@ describe('bulk-message playbook', () => {
     const forEach = pb.steps.find(s => s.action === 'forEach');
     const guard = forEach.steps.find(s => s.action === 'conditional');
     const sendBranch = guard.onTrue.find(
-      s => s.action === 'conditional' && /Send/.test(s.condition)
+      s => s.action === 'conditional' && s.condition === "$approval === 'Send'"
     );
     const writes = sendBranch.onTrue.filter(s => s.action === 'click' || s.action === 'typeText');
     expect(writes.length).toBe(3); // open, type, send
@@ -35,17 +35,46 @@ describe('bulk-message playbook', () => {
   test('approval prompt is an editable draft-approval that feeds the sent text', () => {
     const forEach = pb.steps.find(s => s.action === 'forEach');
     const guard = forEach.steps.find(s => s.action === 'conditional');
-    const promptStep = guard.onTrue.find(s => s.action === 'prompt');
+    // The prompt lives on the review path: the onFalse branch of the autoSend gate.
+    const autoGate = guard.onTrue.find(
+      s => s.action === 'conditional' && s.condition === '$settings.autoSend'
+    );
+    const promptStep = autoGate.onFalse.find(s => s.action === 'prompt');
     expect(promptStep.body.__type).toBe('draft-approval');
     expect(promptStep.textVar).toBe('finalMessage');
     expect(promptStep.options).toEqual(['Send', 'Skip', 'Stop']);
 
     // The Send branch must type/log the edited $finalMessage, not the raw draft.
     const sendBranch = guard.onTrue.find(
-      s => s.action === 'conditional' && /Send/.test(s.condition)
+      s => s.action === 'conditional' && s.condition === "$approval === 'Send'"
     );
     const typeStep = sendBranch.onTrue.find(s => s.action === 'typeText');
     expect(typeStep.text).toBe('$finalMessage');
+  });
+
+  test('review is the default; autoSend is an explicit opt-in with a failed-draft guard', () => {
+    // Default posture: human-in-the-loop review, autoSend off.
+    expect(pb.settings.autoSend).toBe(false);
+
+    const forEach = pb.steps.find(s => s.action === 'forEach');
+    const guard = forEach.steps.find(s => s.action === 'conditional');
+    const autoGate = guard.onTrue.find(
+      s => s.action === 'conditional' && s.condition === '$settings.autoSend'
+    );
+    expect(autoGate).toBeTruthy();
+
+    // Auto path must gate on $draft.message: a swallowed aiCall failure leaves
+    // it empty, and auto mode must Skip rather than send an empty message.
+    const draftGuard = autoGate.onTrue.find(
+      s => s.action === 'conditional' && s.condition === '$draft.message'
+    );
+    expect(draftGuard).toBeTruthy();
+    const approve = draftGuard.onTrue.find(s => s.action === 'setVar' && s.var === 'approval');
+    expect(approve.value).toBe('Send');
+    const finalMsg = draftGuard.onTrue.find(s => s.action === 'setVar' && s.var === 'finalMessage');
+    expect(finalMsg.value).toBe('$draft.message');
+    const skip = draftGuard.onFalse.find(s => s.action === 'setVar' && s.var === 'approval');
+    expect(skip.value).toBe('Skip');
   });
 
   test('composite registry exposes both scraping and messaging keys', () => {

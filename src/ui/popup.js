@@ -292,6 +292,18 @@ function loadPlaybooks() {
           // Don't let clicks on the textarea bubble to the list-item handler.
           instr.addEventListener('click', (e) => e.stopPropagation());
           info.appendChild(instr);
+
+          // Opt-in auto mode: skip the per-draft review dialog and send every
+          // AI draft as-is. Unchecked (human-in-the-loop review) is the default.
+          const autoLabel = document.createElement('label');
+          autoLabel.style.cssText = 'display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:#a04000;cursor:pointer;';
+          const autoCheck = document.createElement('input');
+          autoCheck.type = 'checkbox';
+          autoCheck.id = 'bulk-auto-send';
+          autoLabel.appendChild(autoCheck);
+          autoLabel.appendChild(document.createTextNode('Auto-send without review (sends every AI draft as-is)'));
+          autoLabel.addEventListener('click', (e) => e.stopPropagation());
+          info.appendChild(autoLabel);
         }
 
         const right = document.createElement('div');
@@ -340,8 +352,10 @@ async function runPlaybook(id, pb, btn) {
   btn.textContent = '...';
   clearStatus();
 
-  // bulk-message carries a required free-text instruction from its textarea.
+  // bulk-message carries a required free-text instruction from its textarea,
+  // plus an optional per-run auto-send opt-out of the review dialog.
   let instruction;
+  let autoSend;
   if (id === 'bulk-message') {
     instruction = document.getElementById('bulk-instruction')?.value?.trim();
     if (!instruction) {
@@ -349,6 +363,7 @@ async function runPlaybook(id, pb, btn) {
       resetBtn(btn);
       return;
     }
+    autoSend = document.getElementById('bulk-auto-send')?.checked === true;
   }
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -397,7 +412,7 @@ async function runPlaybook(id, pb, btn) {
   runningBanner.classList.add('active');
   runningText.textContent = `Running ${pb.name}...`;
 
-  chrome.runtime.sendMessage({ action: 'runPlaybook', playbookId: id, input: instruction }, (result) => {
+  chrome.runtime.sendMessage({ action: 'runPlaybook', playbookId: id, input: instruction, autoSend }, (result) => {
     runningBanner.classList.remove('active');
     if (chrome.runtime.lastError) {
       setStatus(chrome.runtime.lastError.message, true);

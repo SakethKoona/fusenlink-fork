@@ -70,8 +70,9 @@ async function initialize() {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === MSG.RUN_PLAYBOOK && message.playbookId) {
       // message.input carries an optional natural-language instruction (e.g. the
-      // bulk-message playbook's "what should the message say?" textarea).
-      runPlaybook(message.playbookId, message.input).then((result) => {
+      // bulk-message playbook's "what should the message say?" textarea);
+      // message.autoSend opts this run out of per-draft review.
+      runPlaybook(message.playbookId, message.input, message.autoSend).then((result) => {
         sendResponse({ type: MSG.PLAYBOOK_STATUS, status: 'complete', data: result });
       });
       return true; // async response
@@ -188,7 +189,7 @@ async function injectForCurrentPage() {
  * @param {string} playbookId
  * @returns {Promise<Object>} Run results
  */
-async function runPlaybook(playbookId, instruction) {
+async function runPlaybook(playbookId, instruction, autoSend) {
   // Prevent multiple concurrent runs and rapid double-clicks
   const now = Date.now();
   if (currentEngine || (now - lastRunRequestedAt) < RUN_DEDUP_MS) {
@@ -215,7 +216,10 @@ async function runPlaybook(playbookId, instruction) {
     delayMs: settings.delayMs ?? playbook.settings?.delayMs ?? 1500,
     // Optional per-run natural-language instruction (bulk-message reads this as
     // $settings.outreachInstruction). Falls back to any playbook-level default.
-    outreachInstruction: instruction || playbook.settings?.outreachInstruction || ''
+    outreachInstruction: instruction || playbook.settings?.outreachInstruction || '',
+    // Per-run opt-out of the per-draft approval prompt (bulk-message). Only an
+    // explicit true from this run's message overrides the playbook default.
+    autoSend: autoSend === true || (autoSend === undefined && playbook.settings?.autoSend === true)
   };
 
   // Create and run the engine

@@ -404,7 +404,7 @@ export const DEFAULT_PLAYBOOKS = {
 
   'bulk-message': {
     id: 'bulk-message',
-    version: 1,
+    version: 2,
     name: 'Bulk AI Outreach',
     description: 'Message everyone on this search page with an AI-written note you describe',
     urlPattern: 'linkedin\\.com/search/results/',
@@ -417,8 +417,11 @@ export const DEFAULT_PLAYBOOKS = {
     // Any write NOT explicitly pre-approved would still prompt — the safety net
     // stays intact. maxItems caps how many messages are sent; skipped leads don't
     // count against it (see forEach breakIf below).
+    //
+    // settings.autoSend (opt-in per run via the popup checkbox) skips the
+    // approval prompt and sends every AI draft as-is. Review remains the default.
     trustLevel: 'review',
-    settings: { requiresAI: true, maxItems: 10, delayMs: 4000 },
+    settings: { requiresAI: true, maxItems: 10, delayMs: 4000, autoSend: false },
     steps: [
       { action: 'setVar', var: 'processedCount', value: 0 },
       { action: 'setVar', var: 'leads', value: [] },
@@ -471,21 +474,46 @@ export const DEFAULT_PLAYBOOKS = {
                   profile: '$profile'
                 }
               },
-              // One editable approval per lead: shows recipient + the full draft in
-              // a textarea. `approval` = the clicked button; `finalMessage` = the
-              // (possibly edited) text that actually gets sent.
+              // Human gate: one editable approval per lead — unless autoSend was
+              // opted into for this run, in which case the AI draft is sent as-is.
+              // `approval` = the clicked button (or synthetic 'Send' in auto mode);
+              // `finalMessage` = the (possibly edited) text that actually gets sent.
               {
-                action: 'prompt',
-                var: 'approval',
-                textVar: 'finalMessage',
-                title: 'Review message',
-                body: {
-                  __type: 'draft-approval',
-                  name: '$profile.name',
-                  headline: '$profile.headline',
-                  text: '$draft.message'
-                },
-                options: ['Send', 'Skip', 'Stop']
+                action: 'conditional',
+                condition: '$settings.autoSend',
+                onTrue: [
+                  // Guard: aiCall failures inside loops are swallowed (the run
+                  // continues), leaving $draft.message empty. A human reviewer
+                  // would catch that; auto mode must skip instead of sending ''.
+                  {
+                    action: 'conditional',
+                    condition: '$draft.message',
+                    onTrue: [
+                      { action: 'setVar', var: 'approval', value: 'Send' },
+                      { action: 'setVar', var: 'finalMessage', value: '$draft.message' },
+                      { action: 'log', message: 'Auto-sending...' }
+                    ],
+                    onFalse: [
+                      { action: 'setVar', var: 'approval', value: 'Skip' },
+                      { action: 'log', message: 'AI draft failed — skipping this lead' }
+                    ]
+                  }
+                ],
+                onFalse: [
+                  {
+                    action: 'prompt',
+                    var: 'approval',
+                    textVar: 'finalMessage',
+                    title: 'Review message',
+                    body: {
+                      __type: 'draft-approval',
+                      name: '$profile.name',
+                      headline: '$profile.headline',
+                      text: '$draft.message'
+                    },
+                    options: ['Send', 'Skip', 'Stop']
+                  }
+                ]
               },
               {
                 action: 'conditional',
